@@ -146,11 +146,14 @@ function show(which) {
 sb.auth.getSession().then(({ data }) => { if (!data.session) show('auth'); });
 
 // ───────── Data ─────────
-let tasks = [];
+let tasks = [], log = [];
 async function load() {
-  const { data, error } = await sb.from('upkeep_tasks').select('*').order('next_due');
-  if (error) return toast(error.message);
-  tasks = data; render();
+  const [t, l] = await Promise.all([
+    sb.from('upkeep_tasks').select('*').order('next_due'),
+    sb.from('upkeep_log').select('*').gte('done_on', (new Date().getFullYear() - 1) + '-01-01').order('done_on', { ascending: false }),
+  ]);
+  if (t.error || l.error) return toast((t.error || l.error).message);
+  tasks = t.data; log = l.data; render();
 }
 
 function taskCard(t) {
@@ -170,7 +173,9 @@ function taskCard(t) {
       <div class="due">${due}</div>
       <div class="meta">${meta}${extra ? '<br>' + extra : ''}</div>
     </div>
-    ${t.active ? `<button class="done-btn ${d <= 0 ? '' : 'soft'}" data-done="${t.id}">Done</button>` : ''}
+    ${t.active ? `<div style="display:flex; flex-direction:column; gap:4px; flex:0 0 auto">
+      <button class="done-btn ${d <= 0 ? '' : 'soft'}" data-done="${t.id}">Done</button>
+      ${d <= 0 ? `<button class="ghost" data-snooze="${t.id}" style="font-size:13px; padding:2px 4px">Snooze</button>` : ''}</div>` : ''}
   </div></div>`;
 }
 
@@ -187,10 +192,18 @@ function render() {
   let html = sec('Due now', [...late, ...tod]) + sec('This week', week) + sec('Later', later);
   if (!act.length) html += `<div class="card" style="margin-top:16px"><p style="margin-top:0"><b>Nothing tracked yet.</b></p>
     <p class="muted">Add your own, or start from common house jobs.</p><button id="starter-btn">Pick from common jobs</button></div>`;
+  const yr = String(new Date().getFullYear());
+  const spentYr = log.filter(h => h.done_on.startsWith(yr)).reduce((s, h) => s + (+h.cost || 0), 0);
+  const spentLast = log.filter(h => h.done_on.startsWith(String(+yr - 1))).reduce((s, h) => s + (+h.cost || 0), 0);
+  if (log.length) html += `<h2>Recent activity</h2><div class="card">
+    <div class="muted" style="margin-bottom:6px">Spent on upkeep in ${yr}: <b style="color:var(--ink)">$${spentYr.toLocaleString(undefined, { maximumFractionDigits: 2 })}</b>${spentLast ? ` · ${+yr - 1}: $${spentLast.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : ''}</div>
+    ${log.slice(0, 8).map(h => { const t = tasks.find(x => x.id === h.task_id);
+      return `<div class="hist">${fmtDate(h.done_on)} · ${t ? KINDS[t.kind][0] + ' ' + esc(t.title) : 'Deleted task'}${h.cost != null ? ' · $' + h.cost : ''}${h.note ? ' · ' + esc(h.note) : ''}</div>`; }).join('')}</div>`;
   if (act.length) html += `<button id="starter-btn" class="ghost" style="margin-top:8px">+ Add from common house jobs</button>`;
   if (finished.length) html += `<details style="margin-top:18px"><summary class="muted">Finished one-time tasks (${finished.length})</summary>${finished.map(taskCard).join('')}</details>`;
   $('lists').innerHTML = html;
   document.querySelectorAll('[data-edit]').forEach(el => el.onclick = () => taskSheet(tasks.find(t => t.id === el.dataset.edit)));
+  document.querySelectorAll('[data-snooze]').forEach(el => el.onclick = () => snoozeSheet(tasks.find(t => t.id === el.dataset.snooze)));
   document.querySelectorAll('[data-done]').forEach(el => el.onclick = () => doneSheet(tasks.find(t => t.id === el.dataset.done)));
   if ($('starter-btn')) $('starter-btn').onclick = starterSheet;
 }
@@ -219,6 +232,19 @@ function doneSheet(t) {
     if (error) { $('d-save').disabled = false; return toast(error.message); }
     closeSheet(); toast('Nice. Done ✅'); load();
   };
+}
+
+function snoozeSheet(t) {
+  openSheet(`<h3>Snooze: ${esc(t.title)}</h3>
+    <p class="muted" style="margin:0 0 10px">Pushes the due date out. The emails stop until then, then start again.</p>
+    <div class="row">${[[1,'Tomorrow'],[3,'3 days'],[7,'1 week'],[14,'2 weeks']].map(([n, l]) => `<button class="soft" data-n="${n}">${l}</button>`).join('')}</div>
+    <div class="row" style="margin-top:12px"><span></span><button class="ghost" id="z-cancel" style="flex:0 0 auto">Cancel</button></div>`);
+  $('z-cancel').onclick = closeSheet;
+  document.querySelectorAll('[data-n]').forEach(b => b.onclick = async () => {
+    const { error } = await sb.from('upkeep_tasks').update({ next_due: addDays(today(), +b.dataset.n) }).eq('id', t.id);
+    if (error) return toast(error.message);
+    closeSheet(); toast(`Snoozed to ${fmtDate(addDays(today(), +b.dataset.n))}`); load();
+  });
 }
 
 async function taskSheet(t) {
