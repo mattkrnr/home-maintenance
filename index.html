@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Upkeep">
+<meta name="theme-color" content="#f6f7f4">
+<title>Home Upkeep</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root { --bg:#f6f7f4; --card:#fff; --ink:#1d1f1c; --muted:#737a70; --line:#e3e7df; --accent:#3d6b5a; --accent-soft:#e3eee9; --red:#a33; --red-soft:#f7e4e4; --amber:#9a6a12; --amber-soft:#f7ecd6; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width:680px; margin:0 auto; padding:calc(16px + env(safe-area-inset-top)) 16px 96px; }
+  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+  h1 { font-size:26px; margin:0; letter-spacing:-.02em; }
+  h2 { font-size:15px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:22px 0 8px; }
+  a { color:var(--accent); }
+  .muted { color:var(--muted); font-size:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:10px; }
+  input, select, textarea { width:100%; font:inherit; color:inherit; background:#fff; border:1px solid var(--line); border-radius:10px; padding:9px 11px; }
+  textarea { min-height:64px; resize:vertical; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  button { font:inherit; border:0; border-radius:10px; padding:9px 14px; background:var(--accent); color:#fff; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); padding:6px 8px; }
+  button.soft { background:var(--accent-soft); color:var(--accent); }
+  button:disabled { opacity:.5; }
+  .row { display:flex; gap:10px; align-items:center; }
+  .row > * { flex:1; }
+  .hidden { display:none !important; }
+  .task { display:flex; gap:12px; align-items:center; }
+  .task .icon { font-size:24px; flex:0 0 auto; }
+  .task .main { flex:1; min-width:0; cursor:pointer; }
+  .task .title { font-weight:600; }
+  .task .meta { font-size:13px; color:var(--muted); }
+  .task .meta a { font-size:13px; }
+  .due { font-size:13px; font-weight:600; }
+  .late .due { color:var(--red); }
+  .today .due { color:var(--amber); }
+  .card.late { border-color:#e8c4c4; background:#fffafa; }
+  .done-btn { flex:0 0 auto; }
+  .fab { position:fixed; right:20px; bottom:calc(20px + env(safe-area-inset-bottom)); border-radius:999px; padding:14px 20px; box-shadow:0 4px 14px rgba(0,0,0,.18); font-weight:600; }
+  .sheet-bg { position:fixed; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:flex-end; justify-content:center; z-index:10; }
+  .sheet { background:var(--bg); width:100%; max-width:680px; max-height:92vh; overflow:auto; border-radius:18px 18px 0 0; padding:16px 16px calc(20px + env(safe-area-inset-bottom)); }
+  .sheet h3 { margin:0 0 4px; }
+  .toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:8px 16px; border-radius:999px; font-size:14px; z-index:20; }
+  .kinds { display:flex; gap:6px; flex-wrap:wrap; }
+  .kinds button { background:#fff; color:var(--ink); border:1px solid var(--line); padding:6px 10px; font-size:14px; }
+  .kinds button.on { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
+  .starter label { display:flex; gap:10px; align-items:center; color:var(--ink); font-size:15px; margin:8px 0; }
+  .starter input { width:auto; }
+  .hist { font-size:14px; border-top:1px solid var(--line); padding:6px 0; }
+  .summary { display:flex; gap:8px; }
+  .summary div { flex:1; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px; text-align:center; }
+  .summary b { display:block; font-size:20px; }
+  .summary span { font-size:12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><a id="home-link" href="/" class="hidden" style="color:inherit; text-decoration:none; margin-right:6px" aria-label="All apps">←</a>🏠 Home Upkeep</h1>
+    <button id="signout" class="ghost hidden">Sign out</button>
+  </header>
+
+  <section id="auth" class="card hidden">
+    <p style="margin-top:0">Private. Sign in with your Google account.</p>
+    <button id="google" style="width:100%">Continue with Google</button>
+  </section>
+  <section id="denied" class="card hidden">
+    <p style="margin-top:0"><b>This app is private.</b> This account doesn't have access.</p>
+    <button id="signout2" class="soft">Sign out</button>
+  </section>
+
+  <section id="app" class="hidden">
+    <div class="summary">
+      <div><b id="n-late" style="color:var(--red)">0</b><span>overdue</span></div>
+      <div><b id="n-today" style="color:var(--amber)">0</b><span>due today</span></div>
+      <div><b id="n-week">0</b><span>next 7 days</span></div>
+    </div>
+    <p class="muted" style="margin:8px 2px 0">You get an email each morning only when something is due, and every morning after until it's marked done.</p>
+    <div id="lists"></div>
+  </section>
+</main>
+
+<button id="fab" class="fab hidden">+ Task</button>
+<div id="sheet-root"></div>
+
+<script>
+const SUPABASE_URL = 'https://lvaxrikegqknfkzrvmbr.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_A_Mn1IHTHj8uV_e2ut0LXw_wGg8qfsA';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+if (new URLSearchParams(location.search).get('from') === 'home') document.getElementById('home-link').classList.remove('hidden');
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const toast = msg => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2200); };
+const today = () => new Date().toLocaleDateString('en-CA');
+const addDays = (d, n) => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('en-CA'); };
+const addInterval = (d, n, unit) => { const x = new Date(d + 'T12:00');
+  if (unit === 'day') x.setDate(x.getDate() + n); if (unit === 'week') x.setDate(x.getDate() + 7 * n);
+  if (unit === 'month') x.setMonth(x.getMonth() + n); if (unit === 'year') x.setFullYear(x.getFullYear() + n);
+  return x.toLocaleDateString('en-CA'); };
+const daysFrom = d => Math.round((new Date(d + 'T12:00') - new Date(today() + 'T12:00')) / 864e5);
+const fmtDate = d => new Date(d + 'T12:00').toLocaleDateString(undefined, { month:'short', day:'numeric', year: d.slice(0,4) === today().slice(0,4) ? undefined : 'numeric' });
+const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : (u ? 'https://' + u : '');
+
+const KINDS = { replace:['🔧','Replace'], clean:['🧽','Clean'], call:['📞','Call someone'], check:['🔍','Check / test'], other:['🏠','Other'] };
+const UNITS = ['day','week','month','year'];
+const every = t => t.repeat_every ? `every ${t.repeat_every === 1 ? '' : t.repeat_every + ' '}${t.repeat_unit}${t.repeat_every === 1 ? '' : 's'}` : 'one-time';
+
+// Common jobs for a house; first due date is one interval out so nothing nags on day one.
+const STARTERS = [
+  ['HVAC air filter', 'replace', 'HVAC', 3, 'month'],
+  ['Test smoke & CO detectors', 'check', 'Whole house', 1, 'month'],
+  ['Smoke detector batteries', 'replace', 'Whole house', 1, 'year'],
+  ['HVAC tune-up', 'call', 'HVAC', 1, 'year'],
+  ['Clean dryer vent', 'clean', 'Laundry', 1, 'year'],
+  ['Check gutter guards', 'check', 'Outside', 6, 'month'],
+  ['Fridge water filter', 'replace', 'Kitchen', 6, 'month'],
+  ['Clean dishwasher filter', 'clean', 'Kitchen', 1, 'month'],
+  ['Range hood filter', 'clean', 'Kitchen', 3, 'month'],
+  ['Flush water heater', 'clean', 'Utility', 1, 'year'],
+  ['Clean fridge coils', 'clean', 'Kitchen', 6, 'month'],
+  ['Test GFCI outlets', 'check', 'Whole house', 6, 'month'],
+];
+
+// ───────── Auth ─────────
+$('google').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href.split('#')[0] } });
+$('signout').onclick = $('signout2').onclick = () => sb.auth.signOut();
+let started = false;
+sb.auth.onAuthStateChange((_e, session) => {
+  if (!session) { started = false; show('auth'); return; }
+  setTimeout(async () => {
+    const { data: ok } = await sb.rpc('matt_am_i_allowed');
+    if (!ok) return show('denied');
+    show('app'); if (!started) { started = true; load(); }
+  }, 0);
+});
+function show(which) {
+  ['auth','denied','app'].forEach(s => $(s).classList.toggle('hidden', s !== which));
+  $('signout').classList.toggle('hidden', which !== 'app');
+  $('fab').classList.toggle('hidden', which !== 'app');
+}
+sb.auth.getSession().then(({ data }) => { if (!data.session) show('auth'); });
+
+// ───────── Data ─────────
+let tasks = [];
+async function load() {
+  const { data, error } = await sb.from('upkeep_tasks').select('*').order('next_due');
+  if (error) return toast(error.message);
+  tasks = data; render();
+}
+
+function taskCard(t) {
+  const d = daysFrom(t.next_due);
+  const cls = !t.active ? '' : d < 0 ? 'late' : d === 0 ? 'today' : '';
+  const due = !t.active ? `done ${t.last_done ? fmtDate(t.last_done) : ''}` : d < 0 ? `${-d} day${d === -1 ? '' : 's'} overdue` : d === 0 ? 'due today' : d === 1 ? 'tomorrow' : d < 14 ? `in ${d} days` : fmtDate(t.next_due);
+  const phone = (t.contact || '').match(/\+?[\d(][\d\s().-]{6,}\d/);
+  const meta = [t.area && esc(t.area), every(t), t.last_done && t.active && `last ${fmtDate(t.last_done)}`].filter(Boolean).join(' · ');
+  const extra = [
+    t.contact && (phone ? `<a href="tel:${phone[0].replace(/[^\d+]/g, '')}" onclick="event.stopPropagation()">📞 ${esc(t.contact)}</a>` : esc(t.contact)),
+    t.link && `<a href="${esc(safeUrl(t.link))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Link ↗</a>`,
+  ].filter(Boolean).join(' · ');
+  return `<div class="card ${cls}"><div class="task">
+    <div class="icon">${KINDS[t.kind][0]}</div>
+    <div class="main" data-edit="${t.id}">
+      <div class="title">${esc(t.title)}</div>
+      <div class="due">${due}</div>
+      <div class="meta">${meta}${extra ? '<br>' + extra : ''}</div>
+    </div>
+    ${t.active ? `<button class="done-btn ${d <= 0 ? '' : 'soft'}" data-done="${t.id}">Done</button>` : ''}
+  </div></div>`;
+}
+
+function render() {
+  const act = tasks.filter(t => t.active);
+  const late = act.filter(t => daysFrom(t.next_due) < 0);
+  const tod = act.filter(t => daysFrom(t.next_due) === 0);
+  const week = act.filter(t => { const d = daysFrom(t.next_due); return d > 0 && d <= 7; });
+  const later = act.filter(t => daysFrom(t.next_due) > 7);
+  const finished = tasks.filter(t => !t.active).sort((a, b) => (b.last_done || '').localeCompare(a.last_done || ''));
+  $('n-late').textContent = late.length; $('n-today').textContent = tod.length; $('n-week').textContent = week.length;
+
+  const sec = (title, list) => list.length ? `<h2>${title}</h2>${list.map(taskCard).join('')}` : '';
+  let html = sec('Due now', [...late, ...tod]) + sec('This week', week) + sec('Later', later);
+  if (!act.length) html += `<div class="card" style="margin-top:16px"><p style="margin-top:0"><b>Nothing tracked yet.</b></p>
+    <p class="muted">Add your own, or start from common house jobs.</p><button id="starter-btn">Pick from common jobs</button></div>`;
+  if (act.length) html += `<button id="starter-btn" class="ghost" style="margin-top:8px">+ Add from common house jobs</button>`;
+  if (finished.length) html += `<details style="margin-top:18px"><summary class="muted">Finished one-time tasks (${finished.length})</summary>${finished.map(taskCard).join('')}</details>`;
+  $('lists').innerHTML = html;
+  document.querySelectorAll('[data-edit]').forEach(el => el.onclick = () => taskSheet(tasks.find(t => t.id === el.dataset.edit)));
+  document.querySelectorAll('[data-done]').forEach(el => el.onclick = () => doneSheet(tasks.find(t => t.id === el.dataset.done)));
+  if ($('starter-btn')) $('starter-btn').onclick = starterSheet;
+}
+
+// ───────── Sheets ─────────
+function openSheet(html) {
+  $('sheet-root').innerHTML = `<div class="sheet-bg"><div class="sheet">${html}</div></div>`;
+  const bg = $('sheet-root').firstChild; bg.onclick = e => { if (e.target === bg) closeSheet(); };
+}
+const closeSheet = () => $('sheet-root').innerHTML = '';
+
+function doneSheet(t) {
+  const nextIfToday = t.repeat_every ? fmtDate(addInterval(today(), t.repeat_every, t.repeat_unit)) : null;
+  openSheet(`<h3>${KINDS[t.kind][0]} ${esc(t.title)}</h3>
+    <p class="muted" style="margin:0">${nextIfToday ? `Next one will be due ${nextIfToday} (counted from the date you did it).` : 'One-time task: it will move to Finished.'}</p>
+    <label>Done on</label><input id="d-date" type="date" value="${today()}" max="${today()}">
+    <div class="row"><div><label>Cost (optional)</label><input id="d-cost" type="number" inputmode="decimal" step="0.01"></div></div>
+    <label>Note (optional)</label><input id="d-note" placeholder="Filter size, who came, what they said…">
+    <div class="row" style="margin-top:14px"><span></span>
+      <button class="ghost" id="d-cancel" style="flex:0 0 auto">Cancel</button><button id="d-save" style="flex:0 0 auto">Mark done</button></div>`);
+  $('d-cancel').onclick = closeSheet;
+  $('d-save').onclick = async () => {
+    $('d-save').disabled = true;
+    const { error } = await sb.rpc('upkeep_complete', { p_task: t.id, p_done_on: $('d-date').value || today(),
+      p_note: $('d-note').value.trim() || null, p_cost: $('d-cost').value === '' ? null : +$('d-cost').value });
+    if (error) { $('d-save').disabled = false; return toast(error.message); }
+    closeSheet(); toast('Nice. Done ✅'); load();
+  };
+}
+
+async function taskSheet(t) {
+  let kind = t?.kind || 'replace';
+  const repeats = t ? !!t.repeat_every : true;
+  openSheet(`<h3>${t ? 'Edit task' : 'New task'}</h3>
+    <label>What</label><input id="t-title" value="${esc(t?.title)}" placeholder="Replace HVAC filter, call the chimney guy…">
+    <label>Type</label><div class="kinds" id="t-kinds">${Object.entries(KINDS).map(([k, [i, n]]) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${i} ${n}</button>`).join('')}</div>
+    <label>Room / area</label><input id="t-area" value="${esc(t?.area)}" placeholder="Kitchen, HVAC, Outside…">
+    <label>Repeats</label>
+    <div class="row">
+      <select id="t-rep" style="flex:0 0 120px"><option value="yes" ${repeats ? 'selected' : ''}>Every</option><option value="no" ${repeats ? '' : 'selected'}>One time</option></select>
+      <input id="t-n" type="number" min="1" value="${t?.repeat_every || 3}" style="flex:0 0 70px">
+      <select id="t-unit">${UNITS.map(u => `<option value="${u}" ${u === (t?.repeat_unit || 'month') ? 'selected' : ''}>${u}s</option>`).join('')}</select>
+    </div>
+    <label>Next due</label><input id="t-due" type="date" value="${t?.next_due || today()}">
+    <label>Contact (who to call, phone)</label><input id="t-contact" value="${esc(t?.contact)}" placeholder="Smith HVAC 908-555-0100">
+    <label>Link (product to rebuy, manual…)</label><input id="t-link" type="url" value="${esc(t?.link)}">
+    <label>Notes</label><textarea id="t-notes" placeholder="Filter size 16x25x1, shutoff valve is…">${esc(t?.notes)}</textarea>
+    ${t ? `<label>History</label><div id="t-hist" class="muted">Loading…</div>` : ''}
+    <div class="row" style="margin-top:14px">
+      ${t ? `<button class="ghost" id="t-del" style="flex:0 0 auto; color:var(--red)">Delete</button>` : ''}
+      ${t && !t.active ? `<button class="ghost" id="t-reopen" style="flex:0 0 auto">Reopen</button>` : ''}
+      <span></span><button class="ghost" id="t-cancel" style="flex:0 0 auto">Cancel</button><button id="t-save" style="flex:0 0 auto">Save</button>
+    </div>`);
+  const syncRep = () => { const on = $('t-rep').value === 'yes'; $('t-n').disabled = $('t-unit').disabled = !on; };
+  $('t-rep').onchange = syncRep; syncRep();
+  $('t-kinds').querySelectorAll('button').forEach(b => b.onclick = () => { kind = b.dataset.k; $('t-kinds').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); });
+  $('t-cancel').onclick = closeSheet;
+  if (!t) $('t-title').focus();
+  $('t-save').onclick = async () => {
+    const rep = $('t-rep').value === 'yes';
+    const row = { title: $('t-title').value.trim(), kind, area: $('t-area').value.trim() || null,
+      repeat_every: rep ? Math.max(1, +$('t-n').value || 1) : null, repeat_unit: rep ? $('t-unit').value : null,
+      next_due: $('t-due').value || today(), contact: $('t-contact').value.trim() || null,
+      link: $('t-link').value.trim() || null, notes: $('t-notes').value.trim() || null };
+    if (!row.title) return toast('Say what the task is');
+    const { error } = t ? await sb.from('upkeep_tasks').update(row).eq('id', t.id) : await sb.from('upkeep_tasks').insert(row);
+    if (error) return toast(error.message);
+    closeSheet(); load();
+  };
+  if (t) {
+    $('t-del').onclick = async () => {
+      if (!confirm(`Delete "${t.title}" and its history?`)) return;
+      const { error } = await sb.from('upkeep_tasks').delete().eq('id', t.id);
+      if (error) return toast(error.message);
+      closeSheet(); load();
+    };
+    if ($('t-reopen')) $('t-reopen').onclick = async () => {
+      const { error } = await sb.from('upkeep_tasks').update({ active: true, next_due: $('t-due').value || today() }).eq('id', t.id);
+      if (error) return toast(error.message);
+      closeSheet(); load();
+    };
+    const { data } = await sb.from('upkeep_log').select('*').eq('task_id', t.id).order('done_on', { ascending: false }).limit(20);
+    if ($('t-hist')) $('t-hist').innerHTML = data?.length
+      ? data.map(h => `<div class="hist">${fmtDate(h.done_on)}${h.cost != null ? ' · $' + h.cost : ''}${h.note ? ' · ' + esc(h.note) : ''}</div>`).join('')
+      : 'Not done yet.';
+  }
+}
+
+function starterSheet() {
+  const have = new Set(tasks.map(t => t.title.toLowerCase()));
+  openSheet(`<h3>Common house jobs</h3>
+    <p class="muted" style="margin:0">Pick what applies. Each starts one interval from today; edit the due date if one's already overdue.</p>
+    <div class="starter">${STARTERS.map((s, i) => `<label><input type="checkbox" data-i="${i}" ${have.has(s[0].toLowerCase()) ? 'disabled' : ''}> ${KINDS[s[1]][0]} ${s[0]} <span class="muted">· every ${s[3] === 1 ? '' : s[3] + ' '}${s[4]}${s[3] === 1 ? '' : 's'}</span></label>`).join('')}</div>
+    <div class="row" style="margin-top:10px"><span></span><button class="ghost" id="s-cancel" style="flex:0 0 auto">Cancel</button><button id="s-add" style="flex:0 0 auto">Add selected</button></div>`);
+  $('s-cancel').onclick = closeSheet;
+  $('s-add').onclick = async () => {
+    const rows = [...document.querySelectorAll('.starter input:checked')].map(c => { const [title, kind, area, n, unit] = STARTERS[+c.dataset.i];
+      return { title, kind, area, repeat_every: n, repeat_unit: unit, next_due: addInterval(today(), n, unit) }; });
+    if (!rows.length) return closeSheet();
+    const { error } = await sb.from('upkeep_tasks').insert(rows);
+    if (error) return toast(error.message);
+    closeSheet(); toast(`Added ${rows.length}`); load();
+  };
+}
+
+$('fab').onclick = () => taskSheet(null);
+</script>
+</body>
+</html>
